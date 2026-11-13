@@ -142,12 +142,11 @@ class YtdlpManager:
             ffmpeg_dir = os.getcwd()
 
         ydl_opts = {
-            'extract_flat': 'in_playlist',
+            'extract_flat': True,
             'skip_download': True,
             'ffmpeg_location': ffmpeg_dir,
-            'socket_timeout': 10,
-            'remote_components': ['ejs:github'],
-            'extractor_args': {'youtube': {'player_client': ['android', 'web']}},
+            'socket_timeout': 6,
+            'noplaylist': 'list=' not in url or 'watch?v=' in url,
             'no_warnings': True,
             'quiet': True,
         }
@@ -207,8 +206,6 @@ class YtdlpManager:
             'extract_flat': True,
             'skip_download': True,
             'ffmpeg_location': ffmpeg_dir,
-            'remote_components': ['ejs:github'],
-            'extractor_args': {'youtube': {'player_client': ['ios', 'android', 'web']}},
             'ignoreerrors': True,
         }
         try:
@@ -391,8 +388,6 @@ class YtdlpManager:
             'embedmetadata': False,        
             'embedthumbnail': False,      
             'ignoreerrors': 'only_download',
-            'remote_components': ['ejs:github'],
-            'extractor_args': {'youtube': {'player_client': ['ios', 'android', 'web']}},
             # Multi-Threaded Parallel Fragment Downloads
             'concurrent_fragment_downloads': 4 if use_turbo else 1,
             'buffersize': 1024 * 64,      # 64 KB buffer

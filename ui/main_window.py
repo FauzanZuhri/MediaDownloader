@@ -1900,7 +1900,7 @@ class MainWindow(ctk.CTk):
         # Cek apakah URL yang sama sudah pernah dimuat atau sedang dalam proses antrean
         if not force and getattr(self, "_current_loaded_url", None) == url:
             return
-        if getattr(self, "_loading_preview_url", None) == url:
+        if not force and getattr(self, "_loading_preview_url", None) == url:
             return
 
         self._loading_preview_url = url
@@ -1911,34 +1911,62 @@ class MainWindow(ctk.CTk):
         self.progress_hub.set_stage(1)
         self.progress_hub.status_text.configure(text="Status: Mengambil metadata media...")
         
-        # Fast-Path: Untuk link YouTube, langsung ekstrak cover HQ dalam <100ms
+        # Fast-Path: Untuk link YouTube, langsung ekstrak metadata oEmbed & cover HQ dalam <1 detik
         yt_match = re.search(r'(?:v=|\/shorts\/|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})', url)
         if yt_match:
             vid_id = yt_match.group(1)
-            threading.Thread(target=self._fast_load_youtube_thumb, args=(vid_id, current_token), daemon=True).start()
+            threading.Thread(target=self._fast_load_youtube_preview, args=(vid_id, url, current_token), daemon=True).start()
 
         threading.Thread(target=self._load_preview_data, args=(url, current_token), daemon=True).start()
 
-    def _fast_load_youtube_thumb(self, vid_id: str, token: int):
-        """Fast-path loader: mengambil thumbnail YouTube langsung dalam <100ms tanpa menunggu yt-dlp."""
+    def _fast_load_youtube_preview(self, vid_id: str, original_url: str, token: int):
+        """Fast-path loader: mengambil metadata resmi & thumbnail YouTube dalam <1 detik via oEmbed."""
         try:
-            thumb_url = f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg"
-            resp = requests.get(thumb_url, timeout=3)
+            oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={vid_id}&format=json"
+            resp = requests.get(oembed_url, timeout=2.5)
             if resp.status_code == 200 and token == getattr(self, "_preview_token", 0):
-                raw_img = Image.open(BytesIO(resp.content))
-                img_padded = ImageOps.pad(raw_img, (210, 118), color=(18, 18, 22), method=Image.Resampling.LANCZOS)
-                photo = ctk.CTkImage(light_image=img_padded, dark_image=img_padded, size=(210, 118))
-                self.after(0, lambda: self._apply_fast_thumbnail(photo, token))
+                data = resp.json()
+                fast_title = data.get('title', 'YouTube Video')
+                fast_author = data.get('author_name', 'YouTube Creator')
+                thumb_url = data.get('thumbnail_url') or f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg"
+
+                raw_pil = None
+                try:
+                    t_resp = requests.get(thumb_url, timeout=2.0)
+                    if t_resp.status_code == 200 and len(t_resp.content) > 500:
+                        raw_pil = Image.open(BytesIO(t_resp.content))
+                        raw_pil.load()
+                except Exception:
+                    pass
+
+                self.after(0, lambda: self._apply_fast_preview(fast_title, fast_author, raw_pil, token, original_url))
         except Exception:
             pass
 
-    def _apply_fast_thumbnail(self, photo, token: int):
-        """Menerapkan thumbnail instan jika proses analisis utama masih berlangsung."""
-        if token == getattr(self, "_preview_token", 0) and getattr(self, "_loading_preview_url", None) is not None:
-            self.info_panel.thumbnail_label.image = photo
-            if hasattr(self.info_panel.thumbnail_label, "_label"):
-                self.info_panel.thumbnail_label._label.image = photo
-            self.info_panel.thumbnail_label.configure(image=photo, text="")
+    def _apply_fast_preview(self, title: str, author: str, raw_pil, token: int, url: str):
+        """Menerapkan preview cepat oEmbed ke antarmuka dalam hitungan milidetik."""
+        if token == getattr(self, "_preview_token", 0):
+            photo = None
+            if raw_pil:
+                try:
+                    img_padded = ImageOps.pad(raw_pil, (210, 118), color=(18, 18, 22), method=Image.Resampling.LANCZOS)
+                    photo = ctk.CTkImage(light_image=img_padded, dark_image=img_padded, size=(210, 118))
+                except Exception:
+                    pass
+            fmt = self.format_var.get()
+            fmt_hint = f"{fmt} Audio" if fmt == "MP3" else f"{fmt} Video"
+            self.info_panel.set_preview(
+                title=title,
+                channel=author,
+                duration="Memverifikasi...",
+                count_text="Single Track",
+                image_obj=photo,
+                max_res="Standard / HD",
+                platform_badge="▶️ YOUTUBE",
+                format_hint=fmt_hint
+            )
+            self._current_loaded_url = url
+            self.progress_hub.status_text.configure(text="Status: Metadata siap.")
 
     def _load_preview_data(self, url: str, token: int):
         try:
@@ -1968,23 +1996,18 @@ class MainWindow(ctk.CTk):
             platform_badge = platform_info.get('badge')
             platform_type = platform_info.get('type')
 
-            # Kumpulkan kandidat URL thumbnail dengan fallback bertingkat
+            # Kumpulkan kandidat URL thumbnail (prioritaskan primary thumbnail bawaan)
             candidate_urls = []
+            primary_thumb = info.get('thumbnail')
+            if primary_thumb:
+                candidate_urls.append(primary_thumb)
+
             vid_id = info.get('id')
             extractor = str(info.get('extractor', '')).lower()
             is_yt = 'youtube' in extractor or platform_info.get('id') == 'youtube'
             
             if is_yt and vid_id:
-                candidate_urls.append(f"https://i.ytimg.com/vi/{vid_id}/maxresdefault.jpg")
                 candidate_urls.append(f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg")
-                candidate_urls.append(f"https://i.ytimg.com/vi_webp/{vid_id}/maxresdefault.webp")
-                candidate_urls.append(f"https://i.ytimg.com/vi_webp/{vid_id}/hqdefault.webp")
-
-            primary_thumb = info.get('thumbnail')
-            if primary_thumb and primary_thumb not in candidate_urls:
-                candidate_urls.append(primary_thumb)
-                if "maxresdefault" in primary_thumb:
-                    candidate_urls.append(primary_thumb.replace("maxresdefault", "hqdefault"))
 
             for t in reversed(info.get('thumbnails', [])):
                 u = t.get('url')
@@ -1996,13 +2019,12 @@ class MainWindow(ctk.CTk):
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
             }
-            for candidate in candidate_urls[:6]:
+            for candidate in candidate_urls[:2]:
                 try:
-                    res = requests.get(candidate, headers=headers, timeout=6)
+                    res = requests.get(candidate, headers=headers, timeout=2.0)
                     if res.status_code == 200 and len(res.content) > 500:
                         img = Image.open(BytesIO(res.content))
                         img.load()
-                        # Pastikan format warna sesuai untuk Tkinter
                         if img.mode in ("RGBA", "LA", "P"):
                             bg = Image.new("RGB", img.size, (18, 18, 22))
                             if img.mode == "P":
@@ -2016,8 +2038,7 @@ class MainWindow(ctk.CTk):
                             img = img.convert("RGB")
                         raw_img = img
                         break
-                except Exception as e:
-                    print(f"[Cover Fetch Error] {candidate}: {e}")
+                except Exception:
                     continue
 
             # Dispatch pembaruan UI dan pembuatan CTkImage ke main thread agar bebas TclError
@@ -2048,6 +2069,9 @@ class MainWindow(ctk.CTk):
             except Exception as e:
                 print(f"[Thumbnail Fit Error] {e}")
                 ctk_img = None
+        elif getattr(self.info_panel, "current_thumbnail_image", None):
+            # Pertahankan thumbnail fast-path yang sudah berhasil ter-render
+            ctk_img = self.info_panel.current_thumbnail_image
 
         # Format hint yang ramah untuk chip info
         fmt_hint = "MP3 Audio" if self.format_var.get() == "MP3" else "MP4 Video"
@@ -2067,6 +2091,16 @@ class MainWindow(ctk.CTk):
 
     def _on_preview_failed(self, token=None):
         if token is not None and token != getattr(self, "_preview_token", 0):
+            return
+        # Jika info_panel sudah menampilkan preview valid (misal dari fast-path oEmbed), jangan timpa dengan error!
+        current_title = ""
+        try:
+            current_title = self.info_panel.title_label.cget("text")
+        except Exception:
+            pass
+        if current_title and current_title not in ("Menganalisis tautan media...", "Memuat metadata...", "Gagal Memuat Metadata"):
+            self._loading_preview_url = None
+            self.progress_hub.status_text.configure(text="Status: Metadata siap.")
             return
         self._current_loaded_url = None
         self._loading_preview_url = None
