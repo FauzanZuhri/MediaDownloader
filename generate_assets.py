@@ -1,5 +1,6 @@
 import os
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from core.config import Config
 
 def process_assets():
     assets_dir = os.path.abspath("assets")
@@ -19,30 +20,29 @@ def process_assets():
     icon_src.save(ico_path, format="ICO", sizes=icon_sizes)
     print(f"[OK] Multi-size Icon ICO berhasil disimpan di {ico_path}")
 
-    # 2. Generate logo banner profesional untuk README.md & rilis
+    # 2. Generate logo banner profesional untuk README.md & rilis (Obsidian + Vermilion Coral)
     W, H = 1050, 260
-    banner = Image.new("RGBA", (W, H), (9, 9, 11, 255))
+    banner = Image.new("RGBA", (W, H), (18, 16, 18, 255))
     draw = ImageDraw.Draw(banner)
 
     # Border halus sekeliling banner
-    draw.rounded_rectangle([(0, 0), (W - 1, H - 1)], radius=14, outline=(39, 39, 42, 255), width=2)
+    draw.rounded_rectangle([(0, 0), (W - 1, H - 1)], radius=14, outline=(48, 42, 42, 255), width=2)
 
-    # Ambient glow biru safir di belakang icon
+    # Ambient glow vermilion-tangerine hangat di belakang icon
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw_glow = ImageDraw.Draw(glow)
-    draw_glow.ellipse([(20, 20), (280, 240)], fill=(37, 99, 235, 35))
+    draw_glow.ellipse([(20, 20), (280, 240)], fill=(255, 84, 48, 45))
     glow = glow.filter(ImageFilter.GaussianBlur(50))
     banner = Image.alpha_composite(banner, glow)
     draw = ImageDraw.Draw(banner)
 
-    # Tempel icon user (170x170 px) terpusat vertikal
+    # Tempel icon (170x170 px) terpusat vertikal
     icon_size = 170
     mini_icon = icon_src.resize((icon_size, icon_size), Image.Resampling.LANCZOS)
     icon_x = 45
     icon_y = (H - icon_size) // 2
     banner.paste(mini_icon, (icon_x, icon_y), mini_icon)
 
-    # Inisialisasi Tipografi
     try:
         font_title = ImageFont.truetype("segoeui.ttf", 44)
         font_sub = ImageFont.truetype("segoeui.ttf", 17)
@@ -57,34 +57,32 @@ def process_assets():
     text_x = icon_x + icon_size + 35
     title_y = 52
 
-    # Judul: MediaDownloader
-    draw.text((text_x, title_y), "MediaDownloader", font=font_title, fill=(248, 250, 252))
+    draw.text((text_x, title_y), "MediaDownloader", font=font_title, fill=(255, 247, 238))
 
-    # Posisi badge v2.0.0 persis di samping judul secara proporsional
     bbox = font_title.getbbox("MediaDownloader")
     title_w = bbox[2] - bbox[0]
 
     badge_v_x = text_x + title_w + 14
     badge_v_y = title_y + 12
     badge_v_w, badge_v_h = 70, 26
-    draw.rounded_rectangle([(badge_v_x, badge_v_y), (badge_v_x + badge_v_w, badge_v_y + badge_v_h)], radius=6, fill=(37, 99, 235))
+    draw.rounded_rectangle([(badge_v_x, badge_v_y), (badge_v_x + badge_v_w, badge_v_y + badge_v_h)], radius=6, fill=(255, 84, 48))
 
-    v_bbox = font_badge_v.getbbox("v2.0.0")
+    v_text = Config.VERSION
+    v_bbox = font_badge_v.getbbox(v_text)
     v_w = v_bbox[2] - v_bbox[0]
     v_h = v_bbox[3] - v_bbox[1]
-    draw.text((badge_v_x + (badge_v_w - v_w)//2, badge_v_y + (badge_v_h - v_h)//2 - 1), "v2.0.0", font=font_badge_v, fill=(255, 255, 255))
+    draw.text((badge_v_x + (badge_v_w - v_w)//2, badge_v_y + (badge_v_h - v_h)//2 - 1), v_text, font=font_badge_v, fill=(255, 247, 238))
 
-    # Subtitle
     sub_y = title_y + 58
-    draw.text((text_x, sub_y), "Universal Media Downloader & Offline Studio", font=font_sub, fill=(148, 163, 184))
+    draw.text((text_x, sub_y), "Universal Media Downloader & Offline Studio", font=font_sub, fill=(180, 168, 160))
 
-    # Pill Badges dengan indikator dot warna (Bebas dari karakter kotak [] / missing glyph)
+    # Pill Badges dengan palet hangat (Vermilion, Tangerine, Amber Gold, Warm Ivory)
     pill_y = sub_y + 38
     pills = [
-        ("Multi-Platform", (56, 189, 248)),       # Cyan
-        ("4K UHD Video", (34, 197, 94)),          # Emerald
-        ("Hi-Res Audio", (168, 85, 247)),        # Purple
-        ("100% Offline Core", (251, 191, 36)),    # Amber
+        ("Multi-Platform", (255, 84, 48)),        # Vermilion Coral
+        ("4K UHD Video", (255, 140, 59)),         # Warm Tangerine
+        ("Hi-Res Audio", (245, 185, 66)),         # Amber Gold
+        ("Auto Metadata", (255, 240, 224)),       # Warm Ivory
     ]
 
     curr_px = text_x

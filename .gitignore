@@ -7,8 +7,9 @@ dist/
 ffmpeg.exe
 ffprobe.exe
 download_archive.txt
+download_history.json
 *.lnk
 upx.exe
 ROADMAP.md
 settings.json
-
+

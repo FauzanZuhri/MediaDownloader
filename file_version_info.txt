@@ -4,8 +4,8 @@
 #
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
+    filevers=(2, 1, 0, 0),
+    prodvers=(2, 1, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -21,12 +21,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'Fauzan Studio'),
             StringStruct(u'FileDescription', u'MediaDownloader - Universal Media Downloader & Offline Studio'),
-            StringStruct(u'FileVersion', u'2.0.0.0'),
+            StringStruct(u'FileVersion', u'2.1.0.0'),
             StringStruct(u'InternalName', u'MediaDownloader'),
             StringStruct(u'LegalCopyright', u'Copyright \xa9 2026 Fauzan. All rights reserved.'),
             StringStruct(u'OriginalFilename', u'MediaDownloader.exe'),
             StringStruct(u'ProductName', u'MediaDownloader'),
-            StringStruct(u'ProductVersion', u'2.0.0')
+            StringStruct(u'ProductVersion', u'2.1.0')
           ]
         )
       ]

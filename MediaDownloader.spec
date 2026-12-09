@@ -12,6 +12,7 @@ a = Analysis(
     ],
     datas=[
         ('.venv/Lib/site-packages/customtkinter', 'customtkinter/'),
+        ('.venv/Lib/site-packages/yt_dlp_ejs', 'yt_dlp_ejs/'),
         ('assets', 'assets/'),
     ],
     hiddenimports=[
@@ -22,6 +23,7 @@ a = Analysis(
         'mutagen',
         'mutagen.mp3',
         'mutagen.id3',
+        'yt_dlp_ejs',
     ],
     hookspath=[],
     hooksconfig={},
@@ -31,10 +33,6 @@ a = Analysis(
         'tkinter.test',
         'unittest',
         'test',
-        'distutils',
-        'setuptools',
-        'wheel',
-        'pip',
         'pydoc',
         'doctest',
     ],

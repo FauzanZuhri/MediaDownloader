@@ -39,16 +39,11 @@ class SystemTrayManager:
         image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
         
-        # Gambar lingkaran dasar biru safir modern
-        draw.ellipse([4, 4, size - 4, size - 4], fill="#2563eb", outline="#3b82f6", width=2)
-        
-        # Gambar simbol panah unduh putih di tengah
-        # Batang panah vertikal
-        draw.rectangle([28, 16, 36, 36], fill="#ffffff")
-        # Segitiga mata panah
-        draw.polygon([(20, 36), (44, 36), (32, 48)], fill="#ffffff")
-        # Garis landasan bawah
-        draw.rectangle([20, 50, 44, 53], fill="#ffffff")
+        # Gambar squircle dasar obsidian dengan panah vermilion-tangerine
+        draw.rounded_rectangle([4, 4, size - 4, size - 4], radius=14, fill="#181618", outline="#383232", width=2)
+        draw.rectangle([28, 16, 36, 36], fill="#ff5430")
+        draw.polygon([(20, 36), (44, 36), (32, 48)], fill="#ff8c3b")
+        draw.rectangle([20, 50, 44, 54], fill="#fff7ee")
         
         return image
 
