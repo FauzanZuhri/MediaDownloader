@@ -15,16 +15,17 @@ ACCENT_PRESETS = {
 }
 
 NAMING_PRESETS = [
-    ("{title}", "Judul Saja (Contoh: Lagu Keren.mp3)"),
-    ("{artist} - {title}", "Artis - Judul (Contoh: Artis - Lagu Keren.mp3)"),
-    ("{title} [{id}]", "Judul [ID YouTube] (Contoh: Lagu Keren [dQw4w9WgXcQ].mp3)"),
-    ("{index}. {title}", "Nomor Playlist - Judul (Contoh: 01. Lagu Keren.mp3)"),
+    ("{title}", "Judul Saja  →  Lagu Keren.mp3"),
+    ("{artist} - {title}", "Artis - Judul  →  Artis - Lagu Keren.mp3"),
+    ("{title} [{id}]", "Judul + ID Video  →  Lagu Keren [dQw4w9WgXcQ].mp3"),
+    ("{index}. {title}", "Nomor Urut + Judul (Khusus Playlist)  →  01. Lagu Keren.mp3"),
 ]
 
 DEFAULT_SETTINGS = {
     "download_dir": str(Path.home() / "Downloads"),
     "naming_template": "{title}",
     "appearance_mode": "dark",
+    "language": "id",
     "accent_name": "Indigo",
     "auto_check_update": True,
     "normalize_audio": False,
@@ -32,6 +33,9 @@ DEFAULT_SETTINGS = {
     "minimize_to_tray": False,
     "auto_clipboard_monitor": True,
     "auto_switch_format": True,
+    "download_subtitles": False,
+    "subtitle_lang": "id",
+    "subtitle_mode": "both",
 }
 
 class SettingsManager:
@@ -86,6 +90,11 @@ class SettingsManager:
         """Menerapkan preferensi warna & path ke runtime Config."""
         mode = cls.get("appearance_mode", "dark")
         Config.THEME = mode
+        try:
+            from core.i18n import I18n
+            I18n.set_language(cls.get("language", "id"))
+        except Exception:
+            pass
         try:
             import customtkinter as ctk
             ctk.set_appearance_mode(mode)
