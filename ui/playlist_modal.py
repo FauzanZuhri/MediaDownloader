@@ -1,6 +1,7 @@
 import customtkinter as ctk
 from typing import List, Dict, Any, Callable
 from core.config import Config
+from core.i18n import I18n
 
 class PlaylistSelectorModal(ctk.CTkToplevel):
     """
@@ -19,7 +20,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         self.item_vars: Dict[str, ctk.BooleanVar] = {}
         self.entry_widgets = []
 
-        self.title("📑 Pemilih Trek Playlist")
+        self.title(I18n.t("pl_modal_title"))
         self.geometry("740x580")
         self.minsize(620, 480)
         self.configure(fg_color=Config.BG_COLOR)
@@ -35,9 +36,6 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
 
-        # ---------------------------------------------------------------------
-        # 1. HEADER INFO PLAYLIST
-        # ---------------------------------------------------------------------
         header_frame = ctk.CTkFrame(self, fg_color=Config.CARD_BG, corner_radius=10, border_width=1, border_color=Config.CARD_BORDER)
         header_frame.grid(row=0, column=0, padx=20, pady=(18, 12), sticky="ew")
         header_frame.grid_columnconfigure(0, weight=1)
@@ -60,16 +58,13 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         )
         uploader_lbl.grid(row=1, column=0, padx=16, pady=(0, 12), sticky="w")
 
-        # ---------------------------------------------------------------------
-        # 2. TOOLBAR AKSI CEPAT (SELECT ALL, DESELECT, INVERT, FILTER)
-        # ---------------------------------------------------------------------
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.grid(row=1, column=0, padx=20, pady=(0, 10), sticky="ew")
         toolbar.grid_columnconfigure(3, weight=1)
 
         btn_select_all = ctk.CTkButton(
             toolbar,
-            text="☑ Pilih Semua",
+            text=I18n.t("pl_btn_select_all"),
             font=("Segoe UI", 10, "bold"),
             height=28,
             width=95,
@@ -83,7 +78,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
 
         btn_deselect_all = ctk.CTkButton(
             toolbar,
-            text="☐ Batalkan",
+            text=I18n.t("pl_btn_deselect"),
             font=("Segoe UI", 10, "bold"),
             height=28,
             width=85,
@@ -97,7 +92,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
 
         btn_invert = ctk.CTkButton(
             toolbar,
-            text="🔄 Balikkan",
+            text=I18n.t("pl_btn_invert"),
             font=("Segoe UI", 10, "bold"),
             height=28,
             width=85,
@@ -115,7 +110,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         self.search_entry = ctk.CTkEntry(
             toolbar,
             textvariable=self.search_var,
-            placeholder_text="🔍 Cari judul trek...",
+            placeholder_text=I18n.t("pl_search_ph"),
             height=28,
             corner_radius=6,
             fg_color=Config.INPUT_BG,
@@ -124,9 +119,6 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         )
         self.search_entry.grid(row=0, column=3, sticky="ew")
 
-        # ---------------------------------------------------------------------
-        # 3. DAFTAR TREK (SCROLLABLE LIST)
-        # ---------------------------------------------------------------------
         self.list_frame = ctk.CTkScrollableFrame(
             self,
             fg_color=Config.CARD_BG,
@@ -139,9 +131,6 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
 
         self._populate_entries()
 
-        # ---------------------------------------------------------------------
-        # 4. FOOTER ACTIONS
-        # ---------------------------------------------------------------------
         footer_frame = ctk.CTkFrame(self, fg_color="transparent")
         footer_frame.grid(row=3, column=0, padx=20, pady=(0, 18), sticky="ew")
         footer_frame.grid_columnconfigure(0, weight=1)
@@ -156,7 +145,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
 
         btn_cancel = ctk.CTkButton(
             footer_frame,
-            text="Tutup",
+            text=I18n.t("pl_btn_close"),
             font=("Segoe UI", 11, "bold"),
             height=34,
             width=85,
@@ -170,7 +159,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
 
         btn_submit = ctk.CTkButton(
             footer_frame,
-            text="📥 Masukkan ke Batch Queue",
+            text=I18n.t("pl_btn_submit"),
             font=("Segoe UI", 11, "bold"),
             height=34,
             width=210,
@@ -211,7 +200,10 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
             )
             cb.grid(row=0, column=0, padx=(4, 8), sticky="w")
 
-            title_txt = f"{entry.get('index', idx+1):02d}. {entry.get('title', 'Unknown Title')}"
+            artist_name = entry.get('artist') or ''
+            raw_title = entry.get('title', 'Unknown Title')
+            display_name = f"{artist_name} - {raw_title}" if artist_name and artist_name.lower() not in raw_title.lower() else raw_title
+            title_txt = f"{entry.get('index', idx+1):02d}. {display_name}"
             lbl = ctk.CTkLabel(
                 row_frame,
                 text=title_txt,
@@ -256,7 +248,7 @@ class PlaylistSelectorModal(ctk.CTkToplevel):
         selected = sum(1 for v in self.item_vars.values() if v.get())
         total = len(self.item_vars)
         if hasattr(self, "selected_count_lbl"):
-            self.selected_count_lbl.configure(text=f"✓ {selected} dari {total} trek dipilih")
+            self.selected_count_lbl.configure(text=I18n.t("pl_selected_count", selected=selected, total=total))
 
     def _submit_selection(self):
         selected_entries = []

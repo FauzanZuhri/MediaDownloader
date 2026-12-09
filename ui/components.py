@@ -1,6 +1,8 @@
 import re
+import threading
 import customtkinter as ctk
 from core.config import Config
+from core.i18n import I18n
 
 class CardFrame(ctk.CTkFrame):
     """Container frame dengan styling kartu modern ber-elevasi bersih (Light/Dark adaptive)."""
@@ -25,9 +27,6 @@ class MediaPreviewCard(CardFrame):
         self.grid_columnconfigure(1, weight=1)  # Expandable metadata info
         self.grid_rowconfigure(0, weight=1)
         
-        # ---------------------------------------------------------------------
-        # SISI KIRI: THUMBNAIL CONTAINER 16:9 (210x118 px)
-        # ---------------------------------------------------------------------
         self.thumb_container = ctk.CTkFrame(
             self,
             fg_color=Config.INPUT_BG,
@@ -51,9 +50,6 @@ class MediaPreviewCard(CardFrame):
         )
         self.thumbnail_label.grid(row=0, column=0, sticky="nsew")
         
-        # ---------------------------------------------------------------------
-        # SISI KANAN: METADATA & BADGES (HARMONIS, RAPI, & SEIMBANG)
-        # ---------------------------------------------------------------------
         self.info_container = ctk.CTkFrame(self, fg_color="transparent")
         self.info_container.grid(row=0, column=1, padx=(4, 18), pady=12, sticky="nsew")
         self.info_container.grid_columnconfigure(0, weight=1)
@@ -302,22 +298,21 @@ class MediaPreviewCard(CardFrame):
                 self.thumbnail_label._label.configure(image="")
             except Exception:
                 pass
-        self.title_label.configure(text="Belum Ada Media yang Dipilih")
-        self.channel_label.configure(text="Channel / Uploader: -")
+        self.title_label.configure(text=I18n.t("preview_title_empty"))
+        self.channel_label.configure(text=I18n.t("preview_channel_empty"))
         self.duration_label.configure(text="⏱️ --:--")
-        self.res_label.configure(text="🎬 Resolusi: -")
-        self.count_label.configure(text="📁 Single Track")
-        self.format_label.configure(text="📦 Format Siap")
-        self.platform_label.configure(text="🌐 PREVIEW MEDIA")
-        self.stream_label.configure(text="Siap Diunduh", text_color=Config.TEXT_MUTED)
+        self.res_label.configure(text=I18n.t("preview_res_empty"))
+        self.count_label.configure(text=f"📁 {I18n.t('preview_single_track')}")
+        self.format_label.configure(text=I18n.t("preview_format_ready"))
+        self.platform_label.configure(text=I18n.t("preview_badge_default"))
+        self.stream_label.configure(text=I18n.t("preview_status_ready"), text_color=Config.TEXT_MUTED)
         self.status_chip.configure(border_color=Config.CARD_BORDER)
-        self.thumbnail_label.configure(image=None, text="🎧\nTempel tautan untuk\nmelihat preview media")
-        self.channel_label.configure(text="Channel / Uploader: -")
-        self.duration_label.configure(text="⏱️ --:--")
-        self.res_label.configure(text="🎬 Resolusi: -")
-        self.count_label.configure(text="Single Track")
-        self.stream_label.configure(text="Siap Diunduh", text_color=Config.TEXT_MUTED)
-        self.thumbnail_label.configure(image=None, text="🎧\nTempel tautan untuk\nmelihat preview media")
+        self.thumbnail_label.configure(image=None, text=I18n.t("preview_empty_thumb"))
+
+    def refresh_language(self):
+        """Memperbarui label default saat bahasa diubah."""
+        if not self.current_thumbnail_image:
+            self.reset()
 
 
 class MultiStageProgress(CardFrame):
@@ -477,7 +472,14 @@ class MultiStageProgress(CardFrame):
         self.percent_label.configure(text="0%", text_color=Config.TEXT_MAIN)
         self.speed_label.configure(text="Speed: 0 KB/s")
         self.eta_label.configure(text="ETA: 00:00")
-        self.status_text.configure(text="Status: Idle (Menunggu instruksi)")
+        self.status_text.configure(text=I18n.t("status_idle"))
+
+    def refresh_language(self):
+        """Memperbarui label tahapan stepper saat bahasa diubah."""
+        stage_keys = ["stage_1", "stage_2", "stage_3", "stage_4"]
+        for (_, lbl), key in zip(self.stage_widgets, stage_keys):
+            lbl.configure(text=I18n.t(key))
+        self.status_text.configure(text=I18n.t("status_idle"))
 
 
 class CollapsibleLogArea(CardFrame):
@@ -578,22 +580,40 @@ class CollapsibleLogArea(CardFrame):
             self.is_expanded = True
 
     def write_log(self, message: str):
-        """Menulis baris baru ke log dan mengupdate status ticker."""
-        clean_msg = message.strip()
-        if clean_msg:
-            short_ticker = clean_msg if len(clean_msg) <= 65 else clean_msg[:62] + "..."
-            self.ticker_label.configure(text=short_ticker)
-            
-        self.text_area.configure(state="normal")
-        self.text_area.insert("end", message + "\n")
-        self.text_area.see("end")
-        self.text_area.configure(state="disabled")
+        """Menulis baris baru ke log dan mengupdate status ticker secara thread-safe."""
+        if threading.current_thread() is not threading.main_thread():
+            try:
+                self.after(0, lambda m=message: self._append_log(m))
+            except Exception:
+                pass
+            return
+        self._append_log(message)
+
+    def _append_log(self, message: str):
+        try:
+            clean_msg = str(message).strip()
+            if clean_msg:
+                short_ticker = clean_msg if len(clean_msg) <= 65 else clean_msg[:62] + "..."
+                self.ticker_label.configure(text=short_ticker)
+                
+            self.text_area.configure(state="normal")
+            self.text_area.insert("end", str(message) + "\n")
+            self.text_area.see("end")
+            self.text_area.configure(state="disabled")
+        except Exception:
+            pass
 
     def clear_log(self):
         self.text_area.configure(state="normal")
         self.text_area.delete("1.0", "end")
         self.text_area.configure(state="disabled")
-        self.ticker_label.configure(text="Console dibersihkan")
+        self.ticker_label.configure(text=I18n.t("console_cleared"))
+
+    def refresh_language(self):
+        self.toggle_btn.configure(text=I18n.t("console_collapse") if self.is_expanded else I18n.t("console_expand"))
+        curr_ticker = self.ticker_label.cget("text")
+        if curr_ticker in ("Sistem siap", "System ready", "Console dibersihkan", "Console cleared"):
+            self.ticker_label.configure(text=I18n.t("console_ready"))
 
 
 InfoPanel = MediaPreviewCard
