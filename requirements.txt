@@ -4,4 +4,4 @@ Pillow
 pyinstaller
 requests
 pystray
-yt-dlp
+yt-dlp[default]

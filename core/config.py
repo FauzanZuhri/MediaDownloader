@@ -2,25 +2,28 @@ import os
 from pathlib import Path
 
 class Config:
-    # Mengambil path folder 'Downloads' default dari sistem operasi user
     DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads")
-    
-    # Path untuk menyimpan file list lagu yang sudah di-download (archive)
     ARCHIVE_FILE = str(Path(__file__).parent.parent / "download_archive.txt")
-    
-    # Pengaturan UI & Metadata
+    HISTORY_FILE = str(Path(__file__).parent.parent / "download_history.json")
+
     APP_TITLE = "MediaDownloader"
-    VERSION = "v2.0.0"
+    VERSION = "v2.1.0"
+    GITHUB_REPO = "FauzanZuhri/MediaDownloader"
     WINDOW_SIZE = "1020x820"
+
+    # Direktori override pure-Python wheel yt-dlp agar .exe bisa auto-update tanpa rebuild
+    ENGINE_OVERRIDE_DIR = str(
+        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".local" / "share"))
+        / "MediaDownloader"
+        / "engine_override"
+    )
     
     # Default appearance mode: "dark" atau "light"
     THEME = "dark"
     COLOR_THEME = "blue"
     
-    # =========================================================================
     # PALET WARNA MODERN MINIMALIST (ZINC CANVAS + MODERN ACCENTS)
     # Bersih, seimbang, dan elegan (tidak norak tapi memiliki aksen modern)
-    # =========================================================================
     # Latar Belakang Jendela Utama (Canvas)
     BG_COLOR = ("#f8fafc", "#09090b")
     

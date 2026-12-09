@@ -9,6 +9,8 @@ from core.config import Config
 from core.settings import SettingsManager
 from core.spotify_parser import MusicLinkParser
 from core.platform_helper import PlatformHelper
+from core.history_manager import HistoryManager
+from core.i18n import I18n
 
 # Lazy loader yt-dlp untuk startup instan (0.2s vs 2.5s)
 _YoutubeDL = None
@@ -41,11 +43,12 @@ class YtdlpManager:
         self.log_callback = log_callback
         self.progress_callback = progress_callback
         self.cancel_requested = False
+        self.last_error = ""
         self._last_progress_time = 0.0
 
     def cancel(self):
         self.cancel_requested = True
-        self._ui_log("[System] Meminta pembatalan unduhan...")
+        self._ui_log(I18n.t("log_cancel_req"))
 
     def _ui_log(self, message: str):
         if self.log_callback:
@@ -113,16 +116,47 @@ class YtdlpManager:
 
         # Cek in-memory LRU Cache (0 ms instant retrieval)
         if url in self._metadata_cache:
-            self._ui_log(f"[Cache] Memuat metadata dari cache lokal (0ms)...")
+            self._ui_log(I18n.t("log_cache_hit"))
             return self._metadata_cache[url]
 
         platform_info = PlatformHelper.detect(url)
-        self._ui_log(f"[Platform] Sumber media: {platform_info['badge']}")
+        self._ui_log(I18n.t("log_platform", badge=platform_info['badge']))
 
-        # 1. Cek apakah tautan adalah Spotify atau Apple Music
+        # 1. Cek apakah tautan adalah Playlist/Album Spotify atau Apple Music
+        if MusicLinkParser.is_collection_url(url):
+            col_data = MusicLinkParser.parse_collection(url)
+            if col_data and col_data.get('entries'):
+                kind_lbl = col_data.get('type', 'playlist').capitalize()
+                self._ui_log(I18n.t(
+                    "log_music_col",
+                    kind=kind_lbl,
+                    platform=col_data['platform'].capitalize(),
+                    title=col_data['title'],
+                    count=col_data['count'],
+                ))
+                res = {
+                    'title': col_data.get('title'),
+                    'uploader': col_data.get('uploader') or f"{col_data['platform'].capitalize()} Music",
+                    'duration': 0,
+                    'thumbnail': col_data.get('thumbnail_url'),
+                    'entries': col_data.get('entries', []),
+                    '_max_res': "Audio Only (HQ)",
+                    '_music_collection': col_data,
+                    '_platform_info': platform_info,
+                    'webpage_url': url
+                }
+                self._cache_metadata(url, res)
+                return res
+
+        # 2. Cek apakah tautan adalah Single Track Spotify atau Apple Music
         music_data = MusicLinkParser.parse(url)
         if music_data.get('is_music_link') and music_data.get('title'):
-            self._ui_log(f"[Music Parser] Terdeteksi link {music_data['platform'].capitalize()}: {music_data['title']} - {music_data.get('artist')}")
+            self._ui_log(I18n.t(
+                "log_music_track",
+                platform=music_data['platform'].capitalize(),
+                title=music_data['title'],
+                artist=music_data.get('artist'),
+            ))
             res = {
                 'title': music_data.get('title'),
                 'uploader': music_data.get('artist') or f"{music_data['platform'].capitalize()} Music",
@@ -146,6 +180,8 @@ class YtdlpManager:
             'skip_download': True,
             'ffmpeg_location': ffmpeg_dir,
             'socket_timeout': 6,
+            'retries': 1,
+            'extractor_retries': 1,
             'noplaylist': 'list=' not in url or 'watch?v=' in url,
             'no_warnings': True,
             'quiet': True,
@@ -155,6 +191,10 @@ class YtdlpManager:
                 info = ydl.extract_info(url, download=False)
                 if not info:
                     return None
+
+                # Materialisasi generator entries (pada playlist) agar aman dipakai len() & cache
+                if 'entries' in info and info['entries'] is not None and not isinstance(info['entries'], list):
+                    info['entries'] = list(info['entries'])
 
                 # Analisis resolusi maksimum yang tersedia
                 max_height = 0
@@ -187,14 +227,24 @@ class YtdlpManager:
                 self._cache_metadata(url, info)
                 return info
         except Exception as e:
-            self._ui_log(f"[Error Info] Gagal mengambil preview: {str(e)}")
+            self._ui_log(I18n.t("log_err_info", err=str(e)))
             return None
 
     def fetch_playlist_tracks(self, url: str) -> dict:
         """
-        Mengekstrak daftar isi playlist secara datar (flat extraction) tanpa mendownload media.
+        Mengekstrak daftar isi playlist/album secara datar (flat extraction) tanpa mendownload media.
+        Mendukung YouTube, Spotify (Playlist & Album), dan Apple Music (Playlist & Album).
         """
         if not url.strip():
+            return None
+
+        # Fast-path untuk Spotify & Apple Music Playlist / Album
+        if MusicLinkParser.is_collection_url(url):
+            self._ui_log(I18n.t("log_pl_music_extract"))
+            col = MusicLinkParser.parse_collection(url)
+            if col and col.get("entries"):
+                self._ui_log(I18n.t("log_pl_music_ok", count=col['count'], platform=col['platform'].capitalize()))
+                return col
             return None
 
         if getattr(sys, 'frozen', False):
@@ -206,10 +256,13 @@ class YtdlpManager:
             'extract_flat': True,
             'skip_download': True,
             'ffmpeg_location': ffmpeg_dir,
+            'socket_timeout': 10,
+            'retries': 1,
+            'extractor_retries': 1,
             'ignoreerrors': True,
         }
         try:
-            self._ui_log(f"[Playlist] Menganalisis daftar trek playlist...")
+            self._ui_log(I18n.t("log_pl_analyzing"))
             with get_ydl_class()(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
                 if not info:
@@ -239,7 +292,7 @@ class YtdlpManager:
                         'uploader': entry_uploader,
                     })
 
-                self._ui_log(f"[Playlist] Berhasil mengekstrak {len(clean_entries)} trek.")
+                self._ui_log(I18n.t("log_pl_ok", count=len(clean_entries)))
                 return {
                     'title': info.get('title', 'YouTube Playlist'),
                     'uploader': info.get('uploader') or info.get('channel') or 'YouTube Playlist',
@@ -247,7 +300,7 @@ class YtdlpManager:
                     'entries': clean_entries,
                 }
         except Exception as e:
-            self._ui_log(f"[Error Playlist] Gagal mengambil daftar trek: {str(e)}")
+            self._ui_log(I18n.t("log_pl_err", err=str(e)))
             return None
 
     def _inject_mutagen_metadata(self, file_path: str, title: str, artist: str, thumb_url: str, embed_meta: bool, embed_thumb: bool, album: str = None):
@@ -256,7 +309,7 @@ class YtdlpManager:
         """
         try:
             if not os.path.exists(file_path):
-                self._ui_log(f"[Mutagen Error] File tidak ditemukan di: {file_path}")
+                self._ui_log(I18n.t("log_mutagen_not_found", path=file_path))
                 return
 
             # Inisialisasi Tag ID3 pada file MP3
@@ -270,7 +323,7 @@ class YtdlpManager:
 
             # 1. Suntik Teks Metadata (Judul, Artis, Album)
             if embed_meta:
-                self._ui_log("[Mutagen] Menyuntik data judul, uploader, dan album...")
+                self._ui_log(I18n.t("log_mutagen_tags"))
                 clean_title = title if title else os.path.splitext(os.path.basename(file_path))[0]
                 clean_album = album if (album and str(album).strip()) else clean_title
 
@@ -280,7 +333,7 @@ class YtdlpManager:
 
             # 2. Suntik Cover Art Menggunakan Konversi JPEG murni
             if embed_thumb and thumb_url:
-                self._ui_log("[Mutagen] Mendownload dan memproses Cover Art...")
+                self._ui_log(I18n.t("log_mutagen_cover"))
                 headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
                 res = requests.get(thumb_url, headers=headers, timeout=10)
                 
@@ -301,13 +354,13 @@ class YtdlpManager:
                         desc=u"Front Cover",
                         data=jpeg_bin_data
                     ))
-                    self._ui_log("[Mutagen] Cover Art berhasil ditempel!")
+                    self._ui_log(I18n.t("log_mutagen_cover_ok"))
 
             # Simpan paksa menggunakan ID3v2.3 (sangat kompatibel dengan Windows Explorer & Pemutar Musik)
             audio.save(v2_version=3)
-            self._ui_log("[Mutagen Sukses] ID3 v2.3 Tags berhasil diamankan!")
+            self._ui_log(I18n.t("log_mutagen_ok"))
         except Exception as e:
-            self._ui_log(f"[Mutagen Error] Gagal menulis metadata: {str(e)}")
+            self._ui_log(I18n.t("log_mutagen_err", err=str(e)))
 
     def download(
         self, 
@@ -319,30 +372,88 @@ class YtdlpManager:
         embed_thumb: bool, 
         use_archive: bool = True,
         normalize_audio: bool = None,
-        override_meta: dict = None
+        override_meta: dict = None,
+        download_subtitles: bool = False,
+        subtitle_lang: str = "id",
+        subtitle_mode: str = "both",
     ):
         """
-        Proses download yt-dlp multi-format (MP3, MP4, MKV) dengan muxer FFmpeg,
+        Proses download yt-dlp multi-format (MP3, MP4) dengan muxer FFmpeg,
         kontrol resolusi adaptif (4K s/d 360p), multi-threaded fragment downloads (Turbo 4x),
-        Spotify/Apple Music matching, dan penyeragaman audio EBU R128 loudnorm.
+        Spotify/Apple Music matching (Single, Album, Playlist), subtitle video (Softsub + .SRT),
+        dan penyeragaman audio EBU R128 loudnorm.
         """
         if not url.strip():
-            self._ui_log("[Error] URL tidak boleh kosong!")
-            return
+            self.last_error = I18n.t("log_url_empty")
+            self._ui_log(I18n.t("log_url_empty"))
+            return "failed"
 
         self.cancel_requested = False
-        target_url = url.strip()
+        self.last_error = ""
+        original_url = url.strip()
+        target_url = original_url
+        platform_info = PlatformHelper.detect(original_url)
 
-        # Deteksi otomatis Spotify & Apple Music
-        music_data = MusicLinkParser.parse(target_url)
-        if music_data.get('is_music_link') and music_data.get('search_query'):
-            self._ui_log(f"[Music Parser] Mengonversi tautan {music_data['platform'].capitalize()} ke pencarian audio YouTube Music...")
-            self._ui_log(f"[Music Parser] Target: '{music_data['title']}' oleh '{music_data.get('artist', 'Unknown')}'")
-            target_url = f"ytsearch1:{music_data['search_query']}"
-            if not override_meta:
-                override_meta = music_data
+        # Jika URL adalah Playlist/Album Spotify atau Apple Music -> unduh setiap trek berurutan
+        if MusicLinkParser.is_collection_url(target_url) and not override_meta:
+            col = MusicLinkParser.parse_collection(target_url)
+            if col and col.get("entries"):
+                col_title = re.sub(r'[<>:"/\\|?*]', "_", col.get("title") or "Music Playlist").strip() or "Music Playlist"
+                sub_dir = os.path.join(output_dir, col_title)
+                os.makedirs(sub_dir, exist_ok=True)
+                entries = col["entries"]
+                total = len(entries)
+                self._ui_log(I18n.t("log_pl_start", total=total, platform=col['platform'].capitalize(), title=col['title']))
+                succeeded = 0
+                for idx, tr in enumerate(entries, 1):
+                    if self.cancel_requested:
+                        self._ui_log(I18n.t("log_pl_canceled"))
+                        return "canceled"
+                    self._ui_log(f"[Playlist {idx}/{total}] {tr.get('artist', '')} - {tr.get('title', '')}")
+                    if self.progress_callback:
+                        self.progress_callback({
+                            'percentage': (idx - 1) / total,
+                            'speed': '0 KB/s',
+                            'eta': '--:--',
+                            'status': f"[{idx}/{total}] {tr.get('title', '')[:32]}"
+                        })
+                    st = self.download(
+                        url=tr.get("url") or original_url,
+                        output_dir=sub_dir,
+                        format_type=format_type,
+                        quality_setting=quality_setting,
+                        embed_meta=embed_meta,
+                        embed_thumb=embed_thumb,
+                        use_archive=use_archive,
+                        normalize_audio=normalize_audio,
+                        override_meta=tr,
+                        download_subtitles=False,
+                    )
+                    if st == "canceled":
+                        return "canceled"
+                    if st == "completed":
+                        succeeded += 1
+                self._ui_log(I18n.t("log_pl_done", ok=succeeded, total=total, title=col['title']))
+                if self.progress_callback:
+                    self.progress_callback({
+                        'percentage': 1.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': I18n.t("status_completed")
+                    })
+                return "completed" if succeeded > 0 else "failed"
 
-        self._ui_log(f"[System] Memulai proses untuk: {target_url}")
+        # Deteksi otomatis Spotify & Apple Music (Single Track atau override_meta dari Playlist)
+        if override_meta and override_meta.get('search_query'):
+            self._ui_log(I18n.t("log_music_target", title=override_meta.get('title'), artist=override_meta.get('artist', 'Unknown')))
+            target_url = f"ytsearch1:{override_meta['search_query']}"
+        else:
+            music_data = MusicLinkParser.parse(target_url)
+            if music_data.get('is_music_link') and music_data.get('search_query'):
+                self._ui_log(I18n.t("log_music_convert", platform=music_data['platform'].capitalize()))
+                self._ui_log(I18n.t("log_music_target", title=music_data['title'], artist=music_data.get('artist', 'Unknown')))
+                target_url = f"ytsearch1:{music_data['search_query']}"
+                if not override_meta:
+                    override_meta = music_data
+
+        self._ui_log(I18n.t("log_dl_start", url=target_url))
         
         naming_template = SettingsManager.get("naming_template", "{title}")
         
@@ -391,6 +502,8 @@ class YtdlpManager:
             # Multi-Threaded Parallel Fragment Downloads
             'concurrent_fragment_downloads': 4 if use_turbo else 1,
             'buffersize': 1024 * 64,      # 64 KB buffer
+            # Remote EJS challenge solver fallback agar selalu kompatibel dengan perubahan YouTube
+            'remote_components': ['ejs:github'],
         }
 
         if use_turbo:
@@ -401,7 +514,7 @@ class YtdlpManager:
             normalize_audio = SettingsManager.get("normalize_audio", False)
 
         if normalize_audio:
-            self._ui_log("[Audio Engine] Normalisasi volume suara (EBU R128) AKTIF.")
+            self._ui_log(I18n.t("log_norm_on"))
             ydl_opts['postprocessor_args'] = {
                 'ExtractAudio': ['-af', 'loudnorm=I=-16:TP=-1.5:LRA=11']
             }
@@ -409,9 +522,6 @@ class YtdlpManager:
         if use_archive:
             ydl_opts['download_archive'] = Config.ARCHIVE_FILE
 
-        # ---------------------------------------------------------------------
-        # 1. KONFIGURASI AUDIO (MP3) ATAU VIDEO (MP4 / MKV)
-        # ---------------------------------------------------------------------
         if format_type == "MP3":
             bitrate_map = {"Best Audio": "0", "320kbps": "320", "256kbps": "256", "192kbps": "192", "128kbps": "128"}
             preferred_quality = bitrate_map.get(quality_setting, "0")
@@ -442,84 +552,133 @@ class YtdlpManager:
             if embed_meta:
                 postprocessors.append({'key': 'FFmpegMetadata'})
 
+            # Opsi Subtitle Video (Softsub embed di .mp4 dan/atau file .srt terpisah)
+            if download_subtitles:
+                lang_map = {
+                    "id": ["id", "id-orig"],
+                    "en": ["en", "en-orig"],
+                    "id,en": ["id", "en"],
+                    "all": ["all"],
+                }
+                sub_langs = lang_map.get(subtitle_lang, ["id", "en"])
+                sub_mode = subtitle_mode if subtitle_mode in ("embed", "srt", "both") else "both"
+
+                ydl_opts['writesubtitles'] = True
+                ydl_opts['writeautomaticsub'] = True
+                ydl_opts['subtitleslangs'] = sub_langs
+                ydl_opts['subtitlesformat'] = 'srt/vtt/best'
+
+                self._ui_log(I18n.t("log_sub_on", langs=', '.join(sub_langs), mode=sub_mode))
+
+                if sub_mode in ("srt", "both"):
+                    postprocessors.append({
+                        'key': 'FFmpegSubtitlesConvertor',
+                        'format': 'srt',
+                    })
+                if sub_mode in ("embed", "both"):
+                    postprocessors.append({
+                        'key': 'FFmpegEmbedSubtitle',
+                        'already_have_subtitle': (sub_mode == "both"),
+                    })
+
         if postprocessors:
             ydl_opts['postprocessors'] = postprocessors
 
         try:
             with get_ydl_class()(ydl_opts) as ydl:
                 info_dict = ydl.extract_info(target_url, download=True)
-                
-                # Eksekusi Mutagen khusus format MP3
-                if format_type == "MP3" and info_dict:
-                    self._ui_log("[System] Memproses penyuntikan metadata MP3...")
-                    
-                    if 'entries' in info_dict:
-                        for entry in info_dict['entries']:
-                            if entry:
-                                final_filename = ydl.prepare_filename(entry)
-                                final_mp3_path = os.path.splitext(final_filename)[0] + ".mp3"
-                                
-                                title = (override_meta.get('title') if override_meta else None) or entry.get('title', 'Unknown Title')
-                                artist = (override_meta.get('artist') if override_meta else None) or entry.get('uploader', 'Unknown Artist')
-                                thumb_url = (override_meta.get('thumbnail_url') if override_meta else None) or entry.get('thumbnail', None)
-                                album_name = (override_meta.get('album') if override_meta else None) or entry.get('album', None)
-                                
-                                self._inject_mutagen_metadata(
-                                    file_path=final_mp3_path,
-                                    title=title,
-                                    artist=artist,
-                                    thumb_url=thumb_url,
-                                    embed_meta=embed_meta,
-                                    embed_thumb=embed_thumb,
-                                    album=album_name
-                                )
-                    else:
-                        final_filename = ydl.prepare_filename(info_dict)
-                        final_mp3_path = os.path.splitext(final_filename)[0] + ".mp3"
-                        
-                        title = (override_meta.get('title') if override_meta else None) or info_dict.get('title', 'Unknown Title')
-                        artist = (override_meta.get('artist') if override_meta else None) or info_dict.get('uploader', 'Unknown Artist')
-                        thumb_url = (override_meta.get('thumbnail_url') if override_meta else None) or info_dict.get('thumbnail', None)
-                        album_name = (override_meta.get('album') if override_meta else None) or info_dict.get('album', None)
-                        
+
+                def _record_entry(entry_obj):
+                    if not entry_obj:
+                        return
+                    prepared = ydl.prepare_filename(entry_obj)
+                    target_ext = ".mp3" if format_type == "MP3" else ".mp4"
+                    final_path = os.path.splitext(prepared)[0] + target_ext
+                    if not os.path.exists(final_path) and os.path.exists(prepared):
+                        final_path = prepared
+
+                    r_title = (override_meta.get('title') if override_meta else None) or entry_obj.get('title', 'Unknown Title')
+                    r_artist = (override_meta.get('artist') if override_meta else None) or entry_obj.get('uploader') or entry_obj.get('channel') or 'Unknown Artist'
+                    r_thumb = (override_meta.get('thumbnail_url') if override_meta else None) or entry_obj.get('thumbnail', None)
+                    r_album = (override_meta.get('album') if override_meta else None) or entry_obj.get('album', None)
+
+                    if format_type == "MP3":
                         self._inject_mutagen_metadata(
-                            file_path=final_mp3_path,
-                            title=title,
-                            artist=artist,
-                            thumb_url=thumb_url,
+                            file_path=final_path,
+                            title=r_title,
+                            artist=r_artist,
+                            thumb_url=r_thumb,
                             embed_meta=embed_meta,
                             embed_thumb=embed_thumb,
-                            album=album_name
+                            album=r_album
                         )
 
-            self._ui_log("[Sukses] Seluruh rangkaian unduhan selesai!")
+                    # Catat ke Riwayat Unduhan Lengkap
+                    if os.path.exists(final_path):
+                        HistoryManager.add_entry(
+                            title=r_title,
+                            artist=r_artist,
+                            platform=platform_info.get('name', 'Web Media'),
+                            format_type=format_type,
+                            quality=quality_setting,
+                            file_path=final_path,
+                            url=entry_obj.get('webpage_url') or original_url,
+                            has_subtitles=(download_subtitles and format_type != "MP3"),
+                        )
+
+                if info_dict:
+                    if format_type == "MP3":
+                        self._ui_log(I18n.t("log_mp3_meta"))
+                    if 'entries' in info_dict and info_dict['entries']:
+                        for entry in info_dict['entries']:
+                            _record_entry(entry)
+                    else:
+                        _record_entry(info_dict)
+
+            self._ui_log(I18n.t("log_dl_done"))
             if self.progress_callback:
                 self.progress_callback({
-                    'percentage': 1.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': "Status: Selesai!"
+                    'percentage': 1.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': I18n.t("status_completed")
                 })
+            return "completed"
         except Exception as e:
             if self.cancel_requested or "dibatalkan" in str(e).lower():
-                self._ui_log("[System] Unduhan telah dibatalkan.")
+                self.last_error = ""
+                self._ui_log(I18n.t("log_dl_canceled"))
                 if self.progress_callback:
                     self.progress_callback({
-                        'percentage': 0.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': "Status: Dibatalkan"
+                        'percentage': 0.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': I18n.t("status_canceled")
                     })
+                return "canceled"
             else:
-                self._ui_log(f"[Error] Terjadi kesalahan saat download: {str(e)}")
+                self.last_error = str(e)
+                self._ui_log(I18n.t("log_dl_err", err=str(e)))
                 if self.progress_callback:
                     self.progress_callback({
-                        'percentage': 0.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': "Status: Gagal"
+                        'percentage': 0.0, 'speed': '0 KB/s', 'eta': '00:00', 'status': I18n.t("status_failed")
                     })
+                return "failed"
 
 class MyYtdlpLogger:
     def __init__(self, log_callback):
         self.log_callback = log_callback
     def debug(self, msg):
-        if "[download]" not in msg: self.log_callback(f"[yt-dlp] {msg}")
-    def info(self, msg): self.log_callback(f"[yt-dlp] {msg}")
-    def warning(self, msg): self.log_callback(f"[Warning] {msg}")
+        cleaned = clean_ansi(msg)
+        if cleaned and "[download]" not in cleaned:
+            self.log_callback(f"[yt-dlp] {cleaned}")
+    def info(self, msg):
+        cleaned = clean_ansi(msg)
+        if cleaned:
+            self.log_callback(f"[yt-dlp] {cleaned}")
+    def warning(self, msg):
+        cleaned = clean_ansi(msg)
+        if cleaned:
+            self.log_callback(f"[Warning] {cleaned}")
     def error(self, msg):
-        if "subtitles" in msg.lower() or "429" in msg:
-            self.log_callback(f"[Warning Subtitle] Subtitle tidak dapat dimuat: {msg}")
+        cleaned = clean_ansi(msg)
+        if not cleaned:
+            return
+        if "subtitles" in cleaned.lower() or "429" in cleaned:
+            self.log_callback(I18n.t("log_sub_warn", msg=cleaned))
         else:
-            self.log_callback(f"[Error] {msg}")
+            self.log_callback(f"[Error] {cleaned}")
